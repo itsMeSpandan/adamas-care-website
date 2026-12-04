@@ -1,7 +1,9 @@
 # Adamas Care — Salon & Spa Booking Platform
 
+> **Branch status:** `docker-mysql` is a **MySQL 8.4 Docker experiment** and is **NOT compatible with production** (Netlify + Neon PostgreSQL). Do not merge this branch into `main` or deploy it to Netlify/Vercel.
+
 A full-stack salon/spa appointment-booking web app built with **Next.js 14 (App Router)**,
-**TypeScript**, **Prisma + PostgreSQL**, **Tailwind CSS**, and **JWT authentication**.
+**TypeScript**, **Prisma + MySQL 8.4 (Docker)**, **Tailwind CSS**, and **JWT authentication**.
 
 Customers browse services and the team, book appointments against each specialist's real
 availability, manage their profile, and reset their password via email OTP. Staff get an
@@ -14,7 +16,7 @@ and employees get a portal with their own schedule, reviews, and weekly bookings
 
 - **Public site** — home, services catalog, team/specialists, about, contact.
 - **Booking flow** — 3-step wizard: pick service(s) → pick specialist/date/time → confirm.
-  Double-booking prevented via Postgres advisory locks + atomic DB checks.
+  Double-booking prevented via MySQL `SELECT ... FOR UPDATE` row locks (`READ COMMITTED`) + atomic DB checks.
   **Multi-service booking** with combined duration + per-transition buffer.
 - **Gender-matched specialists** — users are prioritized for specialists of the same gender.
 - **Waitlist** — scored waitlist with reliability tracking when slots are full.
@@ -42,7 +44,7 @@ and employees get a portal with their own schedule, reviews, and weekly bookings
 | Framework | Next.js 14 (App Router), React 18 |
 | Language | TypeScript (strict) |
 | Styling | Tailwind CSS |
-| Database | PostgreSQL (Neon) via Prisma 6 |
+| Database | MySQL 8.4 (Docker) via Prisma 6 |
 | Auth | `jose` JWT in httpOnly cookies, `hash-wasm` bcrypt, refresh token rotation |
 | Rate Limiting | Upstash Redis (`@upstash/ratelimit`) with in-memory fallback |
 | Email | Resend (transactional: confirmations, reminders, password reset, verification) |
@@ -53,54 +55,65 @@ and employees get a portal with their own schedule, reviews, and weekly bookings
 
 ---
 
-## 🚀 Getting Started
+## 🐳 Local Development with Docker + MySQL 8.4
 
 ### Prerequisites
-- Node.js 22 — matches `netlify.toml`; `firebase-admin` and its Google auth dependencies
-  require ≥ 22
-- A PostgreSQL database (a free [Neon](https://neon.tech) instance works well)
+- Docker Desktop (with WSL 2 on Windows)
+- Node.js 20+ (22 recommended for local host scripts)
 
-### 1. Install dependencies
-```bash
-npm install
-```
+### Quick Start
+1. Copy the example environment file and review secrets (`SESSION_SECRET`, etc.):
+   ```bash
+   cp .env.example .env
+   ```
+2. Build and start MySQL 8.4 + Next.js:
+   ```bash
+   docker compose up -d --build
+   ```
+3. Apply Prisma migrations and seed demo data:
+   ```bash
+   docker compose exec web npx prisma migrate deploy
+   docker compose exec web npm run db:seed
+   ```
+4. Open **http://localhost:3000**.
 
-### 2. Configure environment
-Create a `.env` in the project root with the values below. No `.env.example` is committed —
-and `.env` must never be committed:
+### Database URL Formats
+- **Inside Docker (`web` container):** set automatically by `docker-compose.yml` to:
+  `mysql://grace:grace@db:3306/grace?connection_limit=10`
+- **From host machine (Vitest, scripts, Prisma CLI):**
+  `mysql://grace:grace@localhost:3306/grace?connection_limit=10`
+- **Shadow database / `prisma migrate dev` (requires `root` privileges to create the shadow DB):**
+  ```powershell
+  $env:DATABASE_URL="mysql://root:rootpass@localhost:3306/grace"
+  npx prisma migrate dev --name <migration_name>
+  ```
 
-```bash
-touch .env
-```
+### Daily Commands
+| Task | Command |
+|---|---|
+| Start stack | `docker compose up -d` |
+| Stop stack (keeps data) | `docker compose down` |
+| Reset DB volume (wipes data) | `docker compose down -v` |
+| Tail app logs | `docker compose logs -f web` |
+| Open MySQL shell | `docker compose exec db mysql -ugrace -pgrace grace` |
+| Backup database | `docker compose exec db mysqldump -ugrace -pgrace grace > backup.sql` |
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `DATABASE_URL` | ✅ | PostgreSQL connection string |
-| `SESSION_SECRET` | ✅ | Strong random secret for signing JWTs. Generate with `openssl rand -base64 48` |
-| `NEXT_PUBLIC_BASE_URL` | ✅ | Base URL for password-reset links |
-| `UPSTASH_REDIS_REST_URL` | ⚪ | Redis URL for distributed rate limiting. Falls back to in-memory when not set |
-| `UPSTASH_REDIS_REST_TOKEN` | ⚪ | Redis auth token |
-| `RESEND_API_KEY` | ⚪ | Resend API key for transactional emails |
-| `EMAIL_FROM` | ⚪ | Sender email address for Resend |
-| `NEXT_PUBLIC_SENTRY_DSN` | ⚪ | Sentry DSN for error tracking |
+### Environment Variables
+See `.env.example` for the full list (`DATABASE_URL`, `SESSION_SECRET`, `NEXT_PUBLIC_BASE_URL`, `ALLOW_INSECURE_LOCALHOST`, optional Upstash Redis / Resend / Sentry / Firebase). **Never commit `.env`.**
 
-### 3. Set up the database
-```bash
-npx prisma migrate deploy    # apply migrations (production)
-# OR for development:
-npx prisma migrate dev       # create + apply migrations
-npm run db:seed              # seed services, team, demo accounts
-```
+### Troubleshooting
+- **Port `3306` already in use:** Stop any local MySQL service or other container bound to `3306` before running `docker compose up -d`.
+- **`Can't reach database server` (`P1001`):** Wait for `db` to report `(healthy)` (`docker compose ps`), and make sure host-side commands use `localhost:3306` while container-side commands use `db:3306`.
+- **Password / user changes ignored:** MySQL initializes `MYSQL_USER`/`MYSQL_PASSWORD` only on first volume creation; run `docker compose down -v` and `docker compose up -d` to recreate `mysqldata`.
+- **`Too many connections`:** Keep `?connection_limit=10` in `DATABASE_URL` and avoid spawning many unpooled Prisma clients.
+- **`Data too long for column`:** Bare Prisma `String` maps to `VARCHAR(191)` on MySQL; long fields must use `@db.Text`, `@db.MediumText`, or `@db.LongText` in `prisma/schema.prisma`.
 
-### 4. Run the app
-```bash
-npm run dev            # http://localhost:3000
-```
+---
 
-Production build:
-```bash
-npm run build && npm run start
-```
+## ⚠️ Known Limitations (`docker-mysql` Branch)
+- **Serverless & Cron:** `netlify.toml`, `netlify/functions/*` (`reminders-cron.mjs`), `vercel.json`, and `.github/workflows/reminders.yml` are not executed inside Docker.
+- **No Production ETL:** Production data migration from Neon PostgreSQL to MySQL is out of scope and not included.
+- **Serverless Reachability:** Netlify serverless functions cannot reach a local Docker container; deploying this branch to a serverless host with a remote MySQL database would require explicit connection limits and an external connection pooler.
 
 ---
 
@@ -215,7 +228,7 @@ Before publishing to Play:
 - **JWT auth** with httpOnly cookies, 15min access + 7-day refresh tokens
 - **Refresh token rotation** — old tokens revoked on refresh, reuse detection triggers full revocation
 - **Server-side price computation** — client-supplied prices are ignored
-- **Advisory lock booking** — prevents double-booking via Postgres advisory locks
+- **Row-lock booking** — prevents double-booking via MySQL `SELECT ... FOR UPDATE` row locks (`READ COMMITTED`)
 - **Rate limiting** — Upstash Redis (distributed) with in-memory fallback
 - **Email verification** — unverified accounts cannot book
 - **Cancellation policy** — late cancels tracked, repeat offenders restricted
