@@ -3,6 +3,7 @@ import { requireAuth } from "@/lib/require-auth";
 import { getSessionFromRequest } from "@/lib/auth";
 import { revokeAllUserTokens } from "@/lib/refresh-tokens";
 import { COOKIE_NAMES } from "@/lib/constants";
+import { isSecureCookie } from "@/lib/insecure-localhost";
 
 export const dynamic = "force-dynamic";
 
@@ -24,14 +25,14 @@ export const POST = requireAuth(async (request: Request) => {
   const response = NextResponse.json({ message: "All sessions revoked" });
   response.cookies.set(COOKIE_NAMES.session, "", {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: isSecureCookie(),
     sameSite: "lax",
     path: "/",
     maxAge: 0,
   });
   response.cookies.set(COOKIE_NAMES.refresh, "", {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: isSecureCookie(),
     sameSite: "lax",
     path: "/",
     maxAge: 0,

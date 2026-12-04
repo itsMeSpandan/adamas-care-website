@@ -2,6 +2,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { COOKIE_NAMES, TOKEN_EXPIRY } from "@/lib/constants";
 import { createRefreshToken, revokeRefreshToken } from "@/lib/refresh-tokens";
+import { isSecureCookie } from "@/lib/insecure-localhost";
 
 const envSecret = process.env.SESSION_SECRET;
 if (!envSecret) {
@@ -91,7 +92,7 @@ export async function setSessionCookies(
 
   cookieStore.set(COOKIE_NAMES.session, accessToken, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: isSecureCookie(),
     sameSite: "lax",
     path: "/",
     maxAge: 15 * 60, // 15 minutes
@@ -99,7 +100,7 @@ export async function setSessionCookies(
 
   cookieStore.set(COOKIE_NAMES.refresh, refreshToken, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: isSecureCookie(),
     sameSite: "lax",
     path: "/",
     maxAge: 7 * 24 * 60 * 60, // 7 days

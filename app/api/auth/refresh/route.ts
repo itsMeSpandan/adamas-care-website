@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { verifyToken, signToken } from "@/lib/auth";
 import { verifyAndRevokeRefreshToken, createRefreshToken } from "@/lib/refresh-tokens";
+import { isSecureCookie } from "@/lib/insecure-localhost";
 
 export const dynamic = "force-dynamic";
 
@@ -50,7 +51,7 @@ export async function POST(request: Request) {
           const resp = clearAndReject("Session compromised. All sessions revoked. Please log in again.");
           resp.cookies.set(SESSION_COOKIE_NAME, "", {
             httpOnly: true,
-            secure: process.env.NODE_ENV === "production",
+            secure: isSecureCookie(),
             sameSite: "lax",
             path: "/",
             maxAge: 0,
@@ -75,7 +76,7 @@ export async function POST(request: Request) {
 
     response.cookies.set(SESSION_COOKIE_NAME, newAccessToken, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      secure: isSecureCookie(),
       sameSite: "lax",
       path: "/",
       maxAge: 15 * 60,
@@ -83,7 +84,7 @@ export async function POST(request: Request) {
 
     response.cookies.set(REFRESH_COOKIE_NAME, newRefreshToken, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      secure: isSecureCookie(),
       sameSite: "lax",
       path: "/",
       maxAge: 7 * 24 * 60 * 60,
@@ -100,7 +101,7 @@ function clearAndReject(message: string) {
   const response = NextResponse.json({ error: message }, { status: 401 });
   response.cookies.set(REFRESH_COOKIE_NAME, "", {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: isSecureCookie(),
     sameSite: "lax",
     path: "/",
     maxAge: 0,

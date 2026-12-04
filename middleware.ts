@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { jwtVerify } from "jose";
 import { COOKIE_NAMES } from "@/lib/constants";
+import { isAllowInsecureLocalhost } from "@/lib/insecure-localhost";
 
 /**
  * middleware.ts
@@ -116,6 +117,7 @@ export async function middleware(request: NextRequest) {
   const host = request.headers.get("host") ?? "";
   if (
     process.env.NODE_ENV === "production" &&
+    !isAllowInsecureLocalhost() &&
     !LOOPBACK_HOST.test(host) &&
     request.headers.get("x-forwarded-proto") !== "https"
   ) {
