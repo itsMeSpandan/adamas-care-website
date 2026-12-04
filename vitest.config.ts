@@ -10,5 +10,6 @@ export default defineConfig({
   test: {
     globals: true,
     include: ["lib/**/*.test.ts", "tests/**/*.test.ts"],
+    setupFiles: ["tests/setup-safety-guard.ts"],
   },
 });

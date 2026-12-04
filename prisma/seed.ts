@@ -2,6 +2,13 @@ import { PrismaClient } from "@prisma/client";
 import { hashPassword } from "@/lib/crypto";
 import { buildCatalog } from "./services-catalog";
 
+const dbUrl = (process.env.DATABASE_URL || "").trim();
+if (dbUrl.includes("neon.tech") || dbUrl.toLowerCase().startsWith("postgres")) {
+  throw new Error(
+    "FATAL SAFETY VIOLATION: Refusing to run prisma/seed.ts against neon.tech or postgres. Set DATABASE_URL to local MySQL."
+  );
+}
+
 const prisma = new PrismaClient();
 
 // The salon's live menu, parsed from the owner's price list
@@ -264,21 +271,32 @@ const bookingsData = [
 async function main() {
   console.log("🌱 Seeding database...");
 
-  // Clear existing data (Order matters here for foreign keys)
-  await prisma.bookingService.deleteMany();
-  await prisma.waitlist.deleteMany();
-  await prisma.userReliability.deleteMany();
-  await prisma.loyaltyTransaction.deleteMany();
-  await prisma.rewardRedemption.deleteMany();
-  await prisma.booking.deleteMany();
-  await prisma.employeeService.deleteMany();
-  await prisma.employeeAvailability.deleteMany();
-  await prisma.availabilityOverride.deleteMany();
-  await prisma.passwordResetToken.deleteMany();
-  await prisma.testimonial.deleteMany();
-  await prisma.user.deleteMany();
-  await prisma.service.deleteMany();
-  await prisma.employee.deleteMany();
+  // Clear existing data children-first in strict foreign-key order
+  await prisma.$transaction(async (tx) => {
+    await tx.feedbackEmployeeRating.deleteMany();
+    await tx.feedbackServiceRating.deleteMany();
+    await tx.feedback.deleteMany();
+    await tx.notificationLog.deleteMany();
+    await tx.notification.deleteMany();
+    await tx.deviceToken.deleteMany();
+    await tx.bookingService.deleteMany();
+    await tx.waitlist.deleteMany();
+    await tx.userReliability.deleteMany();
+    await tx.loyaltyTransaction.deleteMany();
+    await tx.rewardRedemption.deleteMany();
+    await tx.booking.deleteMany();
+    await tx.employeeService.deleteMany();
+    await tx.employeeAvailability.deleteMany();
+    await tx.availabilityOverride.deleteMany();
+    await tx.emailVerificationToken.deleteMany();
+    await tx.passwordResetToken.deleteMany();
+    await tx.refreshToken.deleteMany();
+    await tx.authIdentity.deleteMany();
+    await tx.testimonial.deleteMany();
+    await tx.user.deleteMany();
+    await tx.service.deleteMany();
+    await tx.employee.deleteMany();
+  });
 
   // 1. Seed Employees FIRST (Without trying to link to services yet)
   for (const employee of employeesData) {

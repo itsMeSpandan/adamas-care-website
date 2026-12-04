@@ -18,6 +18,13 @@
 import { PrismaClient } from "@prisma/client";
 import { buildCatalog } from "./services-catalog";
 
+const dbUrl = (process.env.DATABASE_URL || "").trim();
+if (dbUrl.includes("neon.tech") || dbUrl.toLowerCase().startsWith("postgres")) {
+  throw new Error(
+    "FATAL SAFETY VIOLATION: Refusing to run prisma/import-services.ts against neon.tech or postgres. Set DATABASE_URL to local MySQL."
+  );
+}
+
 const prisma = new PrismaClient();
 const dryRun = process.argv.includes("--dry-run");
 
@@ -76,17 +83,32 @@ async function main() {
     }
   }
 
-  // 2. Then drop whatever the price list no longer lists.
+  // 2. Then drop whatever the price list no longer lists (children first for MySQL FK safety).
   if (removedIds.length > 0) {
-    // Clear the waitlist references explicitly rather than relying on the
-    // foreign key. Waitlist.serviceId had no constraint until
-    // 20261010000002_waitlist_service_fk, so on an older database the delete
-    // would otherwise leave rows pointing at a service that isn't there.
-    await prisma.waitlist.updateMany({
-      where: { serviceId: { in: removedIds } },
-      data: { serviceId: null },
+    await prisma.$transaction(async (tx) => {
+      await tx.feedbackServiceRating.deleteMany({
+        where: { serviceId: { in: removedIds } },
+      });
+      await tx.bookingService.deleteMany({
+        where: { serviceId: { in: removedIds } },
+      });
+      await tx.employeeService.deleteMany({
+        where: { serviceId: { in: removedIds } },
+      });
+      await tx.waitlist.updateMany({
+        where: { serviceId: { in: removedIds } },
+        data: { serviceId: null },
+      });
+      await tx.loyaltyReward.updateMany({
+        where: { serviceId: { in: removedIds } },
+        data: { serviceId: null },
+      });
+      await tx.booking.updateMany({
+        where: { serviceId: { in: removedIds } },
+        data: { serviceId: null },
+      });
+      await tx.service.deleteMany({ where: { id: { in: removedIds } } });
     });
-    await prisma.service.deleteMany({ where: { id: { in: removedIds } } });
   }
 
   const final = await prisma.service.findMany({
