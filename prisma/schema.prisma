@@ -3,9 +3,8 @@ generator client {
 }
 
 datasource db {
-  provider  = "postgresql"
-  url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+  provider = "mysql"
+  url      = env("DATABASE_URL")
 }
 
 enum UserRole {
@@ -50,7 +49,7 @@ model User {
   role              UserRole @default(user)
   gender            Gender?
   whatsappNumber    String?
-  avatarUrl         String
+  avatarUrl         String   @db.MediumText
   employeeId        String?
   loyaltyPoints     Int      @default(0)
   mustChangePassword Boolean @default(false)
@@ -89,11 +88,11 @@ model Service {
   id              String         @id
   name            String
   category        String
-  description     String
-  longDescription String
+  description     String         @db.Text
+  longDescription String         @db.Text
   durationMinutes Int
   price           Float
-  imageUrl        String
+  imageUrl        String         @db.Text
   featured        Boolean        @default(false)
   audience        ServiceAudience @default(unisex)
 
@@ -122,8 +121,8 @@ model Employee {
   email           String  @unique @default("")
   role            String
   gender          Gender?
-  bio             String
-  imageUrl        String
+  bio             String  @db.Text
+  imageUrl        String  @db.MediumText
   rating          Float   @default(0)
   reviewCount     Int     @default(0)
   instagramHandle String?
@@ -151,9 +150,9 @@ model EmployeeService {
 model Testimonial {
   id          String @id
   authorName  String
-  avatarUrl   String
+  avatarUrl   String @db.Text
   rating      Int
-  text        String
+  text        String @db.Text
   service     String
   date        String
 }
@@ -170,11 +169,11 @@ model Booking {
   name        String
   email       String
   phone       String
-  notes       String?
+  notes       String?       @db.Text
   status      BookingStatus @default(pending)
   price       Float
   rating      Float?
-  review      String?
+  review      String?       @db.Text
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
@@ -270,7 +269,7 @@ model AvailabilityOverride {
   startTime    String?
   endTime      String?
   isBlocked    Boolean  @default(false)
-  note         String?
+  note         String?  @db.Text
   createdAt    DateTime @default(now())
 
   employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
@@ -299,7 +298,7 @@ model LoyaltyTransaction {
   booking     Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
   rewardRedemptionId String? @unique
   redemption  RewardRedemption? @relation(fields: [rewardRedemptionId], references: [id], onDelete: SetNull)
-  note        String?
+  note        String?  @db.Text
   createdAt   DateTime @default(now())
 
   @@index([userId, createdAt])
@@ -309,7 +308,7 @@ model LoyaltyTransaction {
 model LoyaltyReward {
   id          String   @id @default(cuid())
   name        String
-  description String
+  description String   @db.Text
   pointsCost  Int
   discountType String
   discountValue Float
@@ -360,7 +359,7 @@ model AuditLog {
   adminId     String?  // User ID of the admin who performed the action
   adminName   String?  // Display name of the admin
   adminEmail  String?  // Email of the admin
-  details     String?  // JSON or text details about the change
+  details     String?  @db.LongText // JSON or text details about the change
   ip          String?  // Client IP address
   createdAt   DateTime @default(now())
 
@@ -433,9 +432,10 @@ model UserReliability {
 model DeviceToken {
   id         String    @id @default(cuid())
   userId     String
-  token      String    @unique
+  token      String    @db.Text
+  tokenHash  String    @unique @db.VarChar(64)
   platform   String    // "android" | "web"
-  userAgent  String?
+  userAgent  String?   @db.Text
   createdAt  DateTime  @default(now())
   lastSeenAt DateTime  @default(now())
   revokedAt  DateTime?
@@ -460,8 +460,8 @@ model Notification {
   /// CONFIRMED | RESCHEDULED | CANCELLED | REMINDER_24H | REMINDER_6H | WAITLIST_SLOT_OPEN
   type      String
   title     String
-  body      String
-  deepLink  String?
+  body      String    @db.Text
+  deepLink  String?   @db.Text
   /// The booking that triggered it — absent for a waitlist cascade, which is
   /// about the slot rather than any booking the recipient owns.
   bookingId String?
@@ -494,8 +494,8 @@ model NotificationLog {
 
 model SystemSetting {
   key         String   @id
-  value       String   // JSON-stringified value or plain string
-  description String?  // Human-readable description for the admin UI
+  value       String   @db.LongText // JSON-stringified value or plain string
+  description String?  @db.Text // Human-readable description for the admin UI
   updatedAt   DateTime @updatedAt
   updatedBy   String?  // Admin userId who last changed this setting
 }
@@ -521,7 +521,7 @@ model BookingService {
 
 model HeroImage {
   id          String   @id @default(cuid())
-  alt         String
+  alt         String   @db.Text
   sortOrder   Int      @default(0)
   enabled     Boolean  @default(true)
   startDate   String?  // Optional YYYY-MM-DD evaluated in Asia/Kolkata (IST)
@@ -530,7 +530,7 @@ model HeroImage {
   focalY      Float    @default(20.0)
   width       Int
   height      Int
-  blurDataUrl String   // Tiny base64 WebP data URL for zero-CLS placeholders
+  blurDataUrl String   @db.Text // Tiny base64 WebP data URL for zero-CLS placeholders
   createdBy   String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -544,8 +544,8 @@ model HeroImage {
 model HeroImageAsset {
   id          String   @id @default(cuid())
   heroImageId String   @unique
-  desktopWebp Bytes    // ~1200px wide WebP binary (<= 250 KB)
-  mobileWebp  Bytes    // ~800px wide WebP binary (<= 100 KB)
+  desktopWebp Bytes    @db.MediumBlob // ~1200px wide WebP binary (<= 250 KB)
+  mobileWebp  Bytes    @db.MediumBlob // ~800px wide WebP binary (<= 100 KB)
 
   heroImage   HeroImage @relation(fields: [heroImageId], references: [id], onDelete: Cascade)
 }
@@ -573,13 +573,13 @@ model Feedback {
   // Overall Institution Level (Required in Customer UI)
   overallRating   Int            // 1 to 5 stars
   npsScore        Int?           // 0 to 10 ("How likely are you to recommend us?")
-  overallTags     String[]       // e.g. ["cleanliness", "ambience", "booking experience", "staff", "pricing"]
-  overallComment  String?        // Plain text, max 1000 chars
+  overallTags     Json           // e.g. ["cleanliness", "ambience", "booking experience", "staff", "pricing"]
+  overallComment  String?        @db.Text // Plain text, max 1000 chars
 
   // Admin Follow-up Workflow
   status          FeedbackStatus @default(NEW)
   isFlagged       Boolean        @default(false) // True if overallRating <= 2 or any child rating <= 2
-  adminNotes      String?        // Private admin notes (never visible to customer or employee)
+  adminNotes      String?        @db.Text // Private admin notes (never visible to customer or employee)
   reviewedBy      String?        // Admin userId who took action
   resolvedAt      DateTime?
 
@@ -605,8 +605,8 @@ model FeedbackEmployeeRating {
   feedbackId  String
   employeeId  String
   rating      Int      // 1 to 5 stars
-  tags        String[] // e.g. ["professional", "punctual", "friendly", "skilled"]
-  comment     String?  // Plain text, max 500 chars
+  tags        Json     // e.g. ["professional", "punctual", "friendly", "skilled"]
+  comment     String?  @db.Text // Plain text, max 500 chars
   createdAt   DateTime @default(now())
 
   feedback    Feedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
@@ -622,8 +622,8 @@ model FeedbackServiceRating {
   feedbackId  String
   serviceId   String
   rating      Int      // 1 to 5 stars
-  tags        String[] // e.g. ["results", "value for money", "comfort"]
-  comment     String?  // Plain text, max 500 chars
+  tags        Json     // e.g. ["results", "value for money", "comfort"]
+  comment     String?  @db.Text // Plain text, max 500 chars
   createdAt   DateTime @default(now())
 
   feedback    Feedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
