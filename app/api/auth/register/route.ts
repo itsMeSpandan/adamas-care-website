@@ -93,7 +93,7 @@ export async function POST(request: Request) {
     // on whether an address is taken, or the same person gets two accounts.
     const existingUser = await db.user.findFirst({
       where: {
-        email: { equals: email.trim().toLowerCase(), mode: "insensitive" },
+        email: email.trim().toLowerCase(),
       },
       include: {
         identities: true,

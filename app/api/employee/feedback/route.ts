@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { parseFeedbackTags } from "@/lib/feedback";
 
 export const dynamic = "force-dynamic";
 
@@ -68,7 +69,7 @@ export async function GET() {
       if (r.rating >= 1 && r.rating <= 5) {
         distribution[r.rating]++;
       }
-      for (const t of r.tags) {
+      for (const t of parseFeedbackTags(r.tags)) {
         tagCounts[t] = (tagCounts[t] || 0) + 1;
       }
     }
@@ -83,7 +84,7 @@ export async function GET() {
       return {
         id: r.id,
         rating: r.rating,
-        tags: r.tags,
+        tags: parseFeedbackTags(r.tags),
         comment: r.comment,
         date: r.createdAt.toISOString().split("T")[0],
         serviceName: srvList,

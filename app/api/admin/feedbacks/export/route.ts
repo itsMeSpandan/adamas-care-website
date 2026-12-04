@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { escapeCsvCell } from "@/lib/feedback";
+import { escapeCsvCell, parseFeedbackTags } from "@/lib/feedback";
 import type { FeedbackStatus, FeedbackSource, Prisma } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
@@ -90,11 +90,17 @@ export async function GET(request: Request) {
       const customerEmail = fb.user?.email || fb.booking.email || "";
 
       const employeeSummary = fb.employeeRatings
-        .map((er) => `${er.employee.name} (${er.rating}★${er.tags.length ? ` - ${er.tags.join("/")}` : ""})`)
+        .map((er) => {
+          const tags = parseFeedbackTags(er.tags);
+          return `${er.employee.name} (${er.rating}★${tags.length ? ` - ${tags.join("/")}` : ""})`;
+        })
         .join("; ");
 
       const serviceSummary = fb.serviceRatings
-        .map((sr) => `${sr.service.name} (${sr.rating}★${sr.tags.length ? ` - ${sr.tags.join("/")}` : ""})`)
+        .map((sr) => {
+          const tags = parseFeedbackTags(sr.tags);
+          return `${sr.service.name} (${sr.rating}★${tags.length ? ` - ${tags.join("/")}` : ""})`;
+        })
         .join("; ");
 
       return [
@@ -107,7 +113,7 @@ export async function GET(request: Request) {
         escapeCsvCell(customerEmail),
         escapeCsvCell(fb.overallRating),
         escapeCsvCell(fb.npsScore ?? ""),
-        escapeCsvCell(fb.overallTags.join(", ")),
+        escapeCsvCell(parseFeedbackTags(fb.overallTags).join(", ")),
         escapeCsvCell(fb.overallComment || ""),
         escapeCsvCell(employeeSummary),
         escapeCsvCell(serviceSummary),

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { parseFeedbackTags } from "@/lib/feedback";
 import type { FeedbackStatus, FeedbackSource, Prisma } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
@@ -115,8 +116,21 @@ export async function GET(request: Request) {
       }),
     ]);
 
+    const normalizedFeedbacks = feedbacks.map((fb) => ({
+      ...fb,
+      overallTags: parseFeedbackTags(fb.overallTags),
+      employeeRatings: fb.employeeRatings.map((er) => ({
+        ...er,
+        tags: parseFeedbackTags(er.tags),
+      })),
+      serviceRatings: fb.serviceRatings.map((sr) => ({
+        ...sr,
+        tags: parseFeedbackTags(sr.tags),
+      })),
+    }));
+
     return NextResponse.json({
-      feedbacks,
+      feedbacks: normalizedFeedbacks,
       pagination: {
         total,
         page,

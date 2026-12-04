@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { EMPLOYEE_MIN_SAMPLE_SIZE, SERVICE_MIN_SAMPLE_SIZE } from "@/lib/feedback";
+import { EMPLOYEE_MIN_SAMPLE_SIZE, SERVICE_MIN_SAMPLE_SIZE, parseFeedbackTags } from "@/lib/feedback";
 
 export const dynamic = "force-dynamic";
 
@@ -52,7 +52,7 @@ export async function GET() {
       const entry = employeeMap.get(r.employeeId) || { count: 0, sum: 0, tags: {} };
       entry.count++;
       entry.sum += r.rating;
-      for (const tag of r.tags) {
+      for (const tag of parseFeedbackTags(r.tags)) {
         entry.tags[tag] = (entry.tags[tag] || 0) + 1;
       }
       employeeMap.set(r.employeeId, entry);
@@ -93,7 +93,7 @@ export async function GET() {
       const entry = serviceMap.get(r.serviceId) || { count: 0, sum: 0, tags: {} };
       entry.count++;
       entry.sum += r.rating;
-      for (const tag of r.tags) {
+      for (const tag of parseFeedbackTags(r.tags)) {
         entry.tags[tag] = (entry.tags[tag] || 0) + 1;
       }
       serviceMap.set(r.serviceId, entry);

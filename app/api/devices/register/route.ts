@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { rateLimit, getRateLimitKey } from "@/lib/rate-limit";
 import { rejectCrossOrigin } from "@/lib/csrf";
 import { getSessionFromRequest } from "@/lib/auth";
+import { hashDeviceToken } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { z } from "zod";
 
@@ -50,18 +51,20 @@ export async function POST(request: Request) {
   }
 
   const { token, platform } = parsed.data;
+  const tokenHash = hashDeviceToken(token);
   const userAgent = request.headers.get("user-agent")?.slice(0, 512) || null;
 
   try {
-    const existing = await db.deviceToken.findUnique({ where: { token } });
+    const existing = await db.deviceToken.findUnique({ where: { tokenHash } });
 
     if (existing) {
       // Same device re-registering (or a token migrating between accounts):
       // refresh it for the current session's user.
       await db.deviceToken.update({
-        where: { token },
+        where: { tokenHash },
         data: {
           userId: session.userId,
+          token,
           platform,
           userAgent,
           lastSeenAt: new Date(),
@@ -70,7 +73,7 @@ export async function POST(request: Request) {
       });
     } else {
       await db.deviceToken.create({
-        data: { userId: session.userId, token, platform, userAgent },
+        data: { userId: session.userId, token, tokenHash, platform, userAgent },
       });
     }
 

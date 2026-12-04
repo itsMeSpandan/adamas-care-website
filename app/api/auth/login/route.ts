@@ -42,7 +42,7 @@ export async function POST(request: Request) {
     // password login fails for the same account Google sign-in can open.
     const user = await db.user.findFirst({
       where: {
-        email: { equals: String(email).trim().toLowerCase(), mode: "insensitive" },
+        email: String(email).trim().toLowerCase(),
       },
     });
 

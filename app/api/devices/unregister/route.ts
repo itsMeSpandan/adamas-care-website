@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { rateLimit, getRateLimitKey } from "@/lib/rate-limit";
 import { rejectCrossOrigin } from "@/lib/csrf";
 import { getSessionFromRequest } from "@/lib/auth";
+import { hashDeviceToken } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { z } from "zod";
 
@@ -50,7 +51,8 @@ export async function POST(request: Request) {
   }
 
   try {
-    const existing = await db.deviceToken.findUnique({ where: { token: parsed.data.token } });
+    const tokenHash = hashDeviceToken(parsed.data.token);
+    const existing = await db.deviceToken.findUnique({ where: { tokenHash } });
     // Only the owner may revoke; unknown tokens still return ok (no probing).
     if (existing && existing.userId === session.userId && !existing.revokedAt) {
       await db.deviceToken.update({

@@ -10,7 +10,16 @@
  *   const ok = await comparePassword("mypassword", hash);
  */
 
+import { createHash } from "crypto";
 import { bcrypt, bcryptVerify } from "hash-wasm";
+
+/**
+ * Deterministic SHA-256 hex digest (64 chars) used to index long tokens
+ * (e.g. FCM/WebPush device tokens) under MySQL's unique index length limit.
+ */
+export function hashDeviceToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
 
 /**
  * Hash a plaintext password using WebAssembly bcrypt.

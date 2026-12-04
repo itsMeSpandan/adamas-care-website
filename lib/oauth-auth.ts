@@ -117,7 +117,7 @@ export async function handleOAuthSignIn({
     };
   }
 
-  const email = resolvedEmail.toLowerCase();
+  const email = resolvedEmail.trim().toLowerCase();
 
   // Google accounts must always have email_verified === true
   if (expectedProvider === "google.com" && decoded.email_verified !== true) {
@@ -171,7 +171,7 @@ export async function handleOAuthSignIn({
 
   // 2. Identity not found — check if an account with this email already exists
   const existingUser = await db.user.findFirst({
-    where: { email: { equals: email, mode: "insensitive" } },
+    where: { email },
     include: { identities: true },
   });
 
@@ -325,7 +325,7 @@ export async function handleOAuthSignIn({
       err instanceof Error && "code" in err && (err as { code: string }).code === "P2002";
     if (isUniqueViolation) {
       const racedUser = await db.user.findFirst({
-        where: { email: { equals: email, mode: "insensitive" } },
+        where: { email },
       });
       if (racedUser) {
         newUser = racedUser;

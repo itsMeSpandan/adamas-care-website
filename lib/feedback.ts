@@ -227,6 +227,17 @@ export const adminFeedbackUpdateSchema = z.object({
   adminNotes: z.string().max(2000).optional().nullable(),
 });
 
+const feedbackTagsSchema = z.array(z.string());
+
+/**
+ * Normalizes a Json tags column (stored as a JSON array on MySQL) back into a
+ * validated `string[]`, defaulting to `[]` if malformed or non-array.
+ */
+export function parseFeedbackTags(raw: unknown): string[] {
+  const parsed = feedbackTagsSchema.safeParse(raw);
+  return parsed.success ? parsed.data : [];
+}
+
 // ─── Feedback & Analytics GroupKey Roll-up ───────────────────────────────────
 
 export interface ServiceRatingRollup {
