@@ -36,6 +36,7 @@ const mockDb = {
   employeeAvailability: { findMany: vi.fn() },
   availabilityOverride: { findMany: vi.fn() },
   $executeRaw: vi.fn().mockResolvedValue([]),
+  $queryRaw: vi.fn().mockResolvedValue([]),
   $transaction: vi.fn((fn: (tx: typeof mockDb) => Promise<unknown>) => fn(mockDb)),
 };
 

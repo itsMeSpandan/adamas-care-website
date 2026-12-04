@@ -12,6 +12,7 @@ import {
   addDaysToDateKey,
   SAME_DAY_LEAD_MINUTES,
 } from "@/lib/booking-time";
+import { withEmployeeBookingTransaction, hasOverlappingBooking } from "@/lib/booking-lock";
 
 export const dynamic = "force-dynamic";
 
@@ -349,43 +350,17 @@ export const POST = requireAuth(async (request: Request) => {
     const postSession = await getSessionFromRequest(request);
     const postSessionUserId = postSession?.userId ?? null;
 
-    // ─── EDGE-01: Race-condition-safe booking creation ───────────────────
-    // Wrap conflict check + creation in a transaction with a Postgres
-    // advisory lock keyed by employeeId. This serializes all booking
-    // attempts for the same employee so two concurrent requests cannot
-    // both pass the overlap check and create duplicate bookings.
-    //
-    // The partial unique index on (employeeId, slotStart) WHERE status IN
-    // ('confirmed', 'pending') acts as a hard backstop if the lock is ever
-    // bypassed — P2002 is caught below and translated to a clean 409.
+    // ─── EDGE-01: Race-condition-safe booking creation (MySQL) ───────────
+    // Wrap conflict check + creation in a READ COMMITTED transaction that
+    // acquires a row-level `FOR UPDATE` lock on the Employee row as its very
+    // first statement (see lib/booking-lock.ts). READ COMMITTED is required
+    // because MySQL's default REPEATABLE READ takes its snapshot at the first
+    // plain read, which could miss a booking committed by a competing txn.
     try {
-      const result = await db.$transaction(async (tx) => {
-        // Lock scoped to this employee — serializes all booking attempts
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${employeeId}))`;
-
-        // Re-check for overlap inside the lock
-        const dayStart = new Date(bookingDate);
-        dayStart.setUTCHours(0, 0, 0, 0);
-        const dayEnd = new Date(bookingDate);
-        dayEnd.setUTCHours(23, 59, 59, 999);
-
-        const overlapping = await tx.booking.findFirst({
-          where: {
-            employeeId,
-            date: { gte: dayStart, lte: dayEnd },
-            status: { in: ["confirmed", "pending"] },
-            slotStart: { not: null },
-            slotEnd: { not: null },
-          },
-        });
-
-        if (overlapping && overlapping.slotStart && overlapping.slotEnd) {
-          if (
-            timeToMinutes(slotStart) < timeToMinutes(overlapping.slotEnd) &&
-            timeToMinutes(overlapping.slotStart) < timeToMinutes(slotEnd)
-          ) {
-            throw new Error("CONFLICT");
-          }
+      const result = await withEmployeeBookingTransaction([employeeId], async (tx) => {
+        // Re-check for overlap inside the locked transaction
+        if (await hasOverlappingBooking(tx, employeeId, bookingDate, slotStart, slotEnd)) {
+          throw new Error("CONFLICT");
         }
 
         let bookingPrice = finalPrice;

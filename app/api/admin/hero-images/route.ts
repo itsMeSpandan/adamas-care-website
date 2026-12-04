@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireRole } from "@/lib/require-auth";
 import { getSessionFromRequest } from "@/lib/auth";
@@ -237,11 +238,24 @@ export const POST = requireRole("admin", async (request: Request) => {
   const blurDataUrl = `data:image/webp;base64,${blurBuffer.toString("base64")}`;
 
   try {
-    const createdImage = await db.$transaction(async (tx) => {
-      // Advisory transaction lock to prevent race conditions exceeding 25 cap
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(7483921)`;
+    // Ensure the dedicated hero-image lock row exists before locking it.
+    await db.systemSetting.upsert({
+      where: { key: "hero_image_lock" },
+      update: {},
+      create: {
+        key: "hero_image_lock",
+        value: "lock",
+        description: "Internal MySQL row-lock anchor for hero image cap serialization",
+      },
+    });
 
-      const currentCount = await tx.heroImage.count();
+    const createdImage = await db.$transaction(
+      async (tx) => {
+        // Row-level FOR UPDATE lock as the first statement under READ COMMITTED
+        // to serialize hero-image cap checks (replaces Postgres advisory lock).
+        await tx.$queryRaw`SELECT \`key\` FROM \`SystemSetting\` WHERE \`key\` = 'hero_image_lock' FOR UPDATE`;
+
+        const currentCount = await tx.heroImage.count();
       if (currentCount >= MAX_HERO_IMAGES) {
         throw new Error("CAP_REACHED");
       }
@@ -270,6 +284,11 @@ export const POST = requireRole("admin", async (request: Request) => {
           },
         },
       });
+    },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+      maxWait: 5000,
+      timeout: 15000,
     });
 
     logAudit({

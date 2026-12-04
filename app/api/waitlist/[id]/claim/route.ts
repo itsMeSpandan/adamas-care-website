@@ -6,6 +6,7 @@ import { notifyBooking } from "@/lib/notify";
 import { cascadeToNextWaitlisted } from "@/lib/waitlist";
 import { getFreeGaps, containsInterval } from "@/lib/scoring-engine";
 import { canCompleteBooking, salonDateKey } from "@/lib/booking-time";
+import { withEmployeeBookingTransaction, hasOverlappingBooking } from "@/lib/booking-lock";
 
 export const dynamic = "force-dynamic";
 
@@ -141,10 +142,7 @@ export const POST = requireAuth(async (request: Request, context) => {
       );
     }
 
-    // The claim window is 30 minutes wide, and a window can be offered to more
-    // than one member in sequence — so re-check that the slot is still free
-    // before turning the offer into a real appointment. Without this, claiming a
-    // slot somebody else took in the meantime would double-book the specialist.
+    // Pre-check availability windows before acquiring the specialist row lock.
     const stillFree = containsInterval(
       await getFreeGaps(entry.employeeId, claimDateKey),
       entry.slotStart,
@@ -171,29 +169,84 @@ export const POST = requireAuth(async (request: Request, context) => {
       );
     }
 
-    // Create the booking
-    const booking = await db.booking.create({
-      data: {
-        serviceId: serviceId || null,
-        employeeId: entry.employeeId,
-        userId: session.userId,
-        date: bookingDate,
-        timeSlot: entry.slotStart,
-        slotStart: entry.slotStart,
-        slotEnd: entry.slotEnd,
-        name: user.name,
-        email: user.email,
-        phone: user.whatsappNumber || "",
-        price: service?.price || 0,
-        status: "confirmed",
-      },
-    });
+    // Acquire the same Employee FOR UPDATE row lock + READ COMMITTED transaction
+    // used by POST /api/bookings so a concurrent booking and waitlist claim
+    // cannot both pass the overlap check and double-book the specialist.
+    const claimOutcome = await withEmployeeBookingTransaction(
+      [entry.employeeId],
+      async (tx) => {
+        const freshEntry = await tx.waitlist.findUnique({ where: { id } });
+        if (!freshEntry || freshEntry.status !== "notified") {
+          return { outcome: "not_notified" as const, status: freshEntry?.status ?? "missing" };
+        }
 
-    // Mark waitlist entry as claimed
-    await db.waitlist.update({
-      where: { id },
-      data: { status: "claimed" },
-    });
+        if (
+          await hasOverlappingBooking(
+            tx,
+            entry.employeeId,
+            bookingDate,
+            entry.slotStart,
+            entry.slotEnd
+          )
+        ) {
+          await tx.waitlist.update({
+            where: { id },
+            data: { status: "expired" },
+          });
+          return { outcome: "conflict" as const };
+        }
+
+        const booking = await tx.booking.create({
+          data: {
+            serviceId: serviceId || null,
+            employeeId: entry.employeeId,
+            userId: session.userId,
+            date: bookingDate,
+            timeSlot: entry.slotStart,
+            slotStart: entry.slotStart,
+            slotEnd: entry.slotEnd,
+            name: user.name,
+            email: user.email,
+            phone: user.whatsappNumber || "",
+            price: service?.price || 0,
+            status: "confirmed",
+          },
+        });
+
+        await tx.waitlist.update({
+          where: { id },
+          data: { status: "claimed" },
+        });
+
+        return { outcome: "claimed" as const, booking };
+      }
+    );
+
+    if (claimOutcome.outcome === "not_notified") {
+      return NextResponse.json(
+        { error: `Cannot claim — entry status is "${claimOutcome.status}"` },
+        { status: 400 }
+      );
+    }
+
+    if (claimOutcome.outcome === "conflict") {
+      await cascadeToNextWaitlisted(
+        entry.employeeId,
+        entry.slotStart,
+        claimDateKey,
+        entry.slotEnd
+      );
+
+      return NextResponse.json(
+        {
+          error:
+            "That slot has already been taken. It has been offered to the next person in line.",
+        },
+        { status: 409 }
+      );
+    }
+
+    const booking = claimOutcome.booking;
 
     // Notify AFTER both writes committed — idempotent, never throws.
     await notifyBooking(booking.id, "CONFIRMED");

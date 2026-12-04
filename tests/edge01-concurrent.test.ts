@@ -1,58 +1,54 @@
 /**
- * EDGE-01 concurrent booking test — fires two simultaneous booking
- * requests for the same employee+slot against the real NeonDB.
+ * EDGE-01 concurrent booking test (MySQL 8.4) — verifies row-level
+ * `SELECT ... FOR UPDATE` under `READ COMMITTED` via `withEmployeeBookingTransaction`
+ * and `hasOverlappingBooking` against the local MySQL container.
  *
- * Verifies that the advisory lock serializes them: exactly one succeeds,
- * the other gets a clean conflict response.
- *
- * Uses a live Prisma client (not mocked) against the seeded database.
+ * Scenarios covered:
+ * 1. N simultaneous bookings for the same specialist and slot -> exactly one succeeds.
+ * 2. A normal booking and a waitlist claim racing for the same slot -> exactly one wins.
+ * 3. Overlapping (non-identical) slots for the same specialist -> conflict.
+ * 4. Two simultaneous bookings for different specialists -> both succeed (no over-locking).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/lib/db";
+import {
+  withEmployeeBookingTransaction,
+  hasOverlappingBooking,
+} from "@/lib/booking-lock";
 
-const prisma = new PrismaClient();
+const TEST_EMPLOYEE_A = "priya-sharma";
+const TEST_EMPLOYEE_B = "kavya-iyer";
+const TEST_EMAIL = "edge01@test.com";
+const TEST_DATE_1 = new Date("2027-03-15T00:00:00.000Z");
+const TEST_DATE_2 = new Date("2027-03-16T00:00:00.000Z");
+const TEST_DATE_3 = new Date("2027-03-17T00:00:00.000Z");
+const TEST_DATE_4 = new Date("2027-03-18T00:00:00.000Z");
 
-// Use a unique test user to avoid collisions with seeded data
-const TEST_USER_ID = "edge01-test-user";
-const TEST_EMPLOYEE_ID = "priya-sharma";
-const TEST_SLOT_START = "10:00";
-const TEST_SLOT_END = "11:00";
-const TEST_DATE = new Date("2027-03-15"); // Far future to avoid existing bookings
+let waitlistTestUserId: string;
 
-// Minimal simulation of the booking-creation logic with advisory lock.
-// Mirrors the code in app/api/bookings/route.ts POST handler.
-async function tryBook(client: PrismaClient, label: string): Promise<{ success: boolean; error?: string }> {
+async function tryBook(
+  employeeId: string,
+  date: Date,
+  slotStart: string,
+  slotEnd: string,
+  label: string
+): Promise<{ success: boolean; error?: string }> {
   try {
-    await client.$transaction(async (tx) => {
-      // Lock scoped to this employee — serializes all booking attempts
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${TEST_EMPLOYEE_ID}))`;
-
-      // Check for overlap
-      const overlapping = await tx.booking.findFirst({
-        where: {
-          employeeId: TEST_EMPLOYEE_ID,
-          date: { gte: TEST_DATE, lte: new Date("2027-03-15T23:59:59.999Z") },
-          status: { in: ["confirmed", "pending"] },
-          slotStart: { not: null },
-          slotEnd: { not: null },
-        },
-      });
-
-      if (overlapping) {
+    await withEmployeeBookingTransaction([employeeId], async (tx) => {
+      if (await hasOverlappingBooking(tx, employeeId, date, slotStart, slotEnd)) {
         throw new Error("CONFLICT");
       }
 
-      // Create booking (userId=null to avoid FK constraint on test users)
       await tx.booking.create({
         data: {
-          employeeId: TEST_EMPLOYEE_ID,
+          employeeId,
           userId: null,
-          date: TEST_DATE,
-          timeSlot: TEST_SLOT_START,
-          slotStart: TEST_SLOT_START,
-          slotEnd: TEST_SLOT_END,
+          date,
+          timeSlot: slotStart,
+          slotStart,
+          slotEnd,
           name: `Edge-01 Test (${label})`,
-          email: "edge01@test.com",
+          email: TEST_EMAIL,
           phone: "+91 00000 00000",
           status: "confirmed",
           price: 100,
@@ -67,61 +63,172 @@ async function tryBook(client: PrismaClient, label: string): Promise<{ success: 
   }
 }
 
-describe("EDGE-01: Concurrent booking race condition (real DB)", () => {
-  beforeAll(async () => {
-    // Clean up any previous test data
-    await prisma.booking.deleteMany({
-      where: { email: "edge01@test.com" },
+async function tryWaitlistClaim(
+  waitlistId: string,
+  employeeId: string,
+  userId: string,
+  date: Date,
+  slotStart: string,
+  slotEnd: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const outcome = await withEmployeeBookingTransaction([employeeId], async (tx) => {
+      const freshEntry = await tx.waitlist.findUnique({ where: { id: waitlistId } });
+      if (!freshEntry || freshEntry.status !== "notified") {
+        throw new Error("NOT_NOTIFIED");
+      }
+
+      if (await hasOverlappingBooking(tx, employeeId, date, slotStart, slotEnd)) {
+        await tx.waitlist.update({
+          where: { id: waitlistId },
+          data: { status: "expired" },
+        });
+        throw new Error("CONFLICT");
+      }
+
+      await tx.booking.create({
+        data: {
+          employeeId,
+          userId,
+          date,
+          timeSlot: slotStart,
+          slotStart,
+          slotEnd,
+          name: "Edge-01 Waitlist Claim",
+          email: TEST_EMAIL,
+          phone: "+91 00000 00000",
+          status: "confirmed",
+          price: 100,
+        },
+      });
+
+      await tx.waitlist.update({
+        where: { id: waitlistId },
+        data: { status: "claimed" },
+      });
+
+      return "claimed";
     });
+
+    return { success: outcome === "claimed" };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Unknown error";
+    return { success: false, error: message };
+  }
+}
+
+describe("EDGE-01: Concurrent booking race condition (real MySQL DB)", () => {
+  beforeAll(async () => {
+    await db.booking.deleteMany({ where: { email: TEST_EMAIL } });
+    await db.user.deleteMany({ where: { email: "edge01-waitlist@test.com" } });
+
+    const user = await db.user.create({
+      data: {
+        name: "Edge01 Waitlist User",
+        email: "edge01-waitlist@test.com",
+        password: "x",
+        avatarUrl: "",
+      },
+    });
+    waitlistTestUserId = user.id;
   });
 
   afterAll(async () => {
-    // Clean up test data
-    await prisma.booking.deleteMany({
-      where: { email: "edge01@test.com" },
-    });
-    await prisma.$disconnect();
+    await db.waitlist.deleteMany({ where: { userId: waitlistTestUserId } });
+    await db.booking.deleteMany({ where: { email: TEST_EMAIL } });
+    await db.user.deleteMany({ where: { id: waitlistTestUserId } });
+    await db.$disconnect();
   });
 
-  it("exactly one of two concurrent bookings succeeds", async () => {
-    // Fire two concurrent transactions using the same advisory lock pattern
-    const [resultA, resultB] = await Promise.all([
-      tryBook(prisma, "user-a"),
-      tryBook(prisma, "user-b"),
-    ]);
+  it("N simultaneous bookings for the same specialist and slot -> exactly one succeeds", async () => {
+    const N = 5;
+    const results = await Promise.all(
+      Array.from({ length: N }, (_, i) =>
+        tryBook(TEST_EMPLOYEE_A, TEST_DATE_1, "10:00", "11:00", `n-race-${i}`)
+      )
+    );
 
-    console.log("Result A:", JSON.stringify(resultA));
-    console.log("Result B:", JSON.stringify(resultB));
+    const successes = results.filter((r) => r.success);
+    const conflicts = results.filter((r) => !r.success && r.error === "CONFLICT");
 
-    const successCount = [resultA, resultB].filter((r) => r.success).length;
-    const conflictCount = [resultA, resultB].filter((r) => !r.success && r.error === "CONFLICT").length;
+    expect(successes.length).toBe(1);
+    expect(conflicts.length).toBe(N - 1);
 
-    // Exactly one must succeed
-    expect(successCount).toBe(1);
-    // The other must get a conflict (or potentially also succeed if the
-    // advisory lock wasn't effective — in which case the unique index
-    // catches it as P2002)
-    expect(successCount + conflictCount).toBe(2);
-  });
-
-  it("only one CONFIRMED booking exists for the slot in the DB", async () => {
-    // Verify directly in the DB
-    const bookings = await prisma.booking.findMany({
+    const persisted = await db.booking.findMany({
       where: {
-        employeeId: TEST_EMPLOYEE_ID,
-        date: TEST_DATE,
-        slotStart: TEST_SLOT_START,
-        email: "edge01@test.com",
+        employeeId: TEST_EMPLOYEE_A,
+        date: TEST_DATE_1,
+        slotStart: "10:00",
+        email: TEST_EMAIL,
+        status: { in: ["confirmed", "pending"] },
+      },
+    });
+    expect(persisted.length).toBe(1);
+  });
+
+  it("a normal booking and a waitlist claim at once -> exactly one wins", async () => {
+    const entry = await db.waitlist.create({
+      data: {
+        userId: waitlistTestUserId,
+        employeeId: TEST_EMPLOYEE_A,
+        slotStart: "12:00",
+        slotEnd: "13:00",
+        slotDate: TEST_DATE_2,
+        status: "notified",
+        claimExpiresAt: new Date(Date.now() + 30 * 60_000),
       },
     });
 
-    // Filter to active bookings only
-    const activeBookings = bookings.filter(
-      (b) => b.status === "confirmed" || b.status === "pending"
-    );
+    const [bookRes, claimRes] = await Promise.all([
+      tryBook(TEST_EMPLOYEE_A, TEST_DATE_2, "12:00", "13:00", "direct-vs-claim"),
+      tryWaitlistClaim(
+        entry.id,
+        TEST_EMPLOYEE_A,
+        waitlistTestUserId,
+        TEST_DATE_2,
+        "12:00",
+        "13:00"
+      ),
+    ]);
 
-    expect(activeBookings.length).toBe(1);
-    expect(activeBookings[0].slotStart).toBe(TEST_SLOT_START);
-    expect(activeBookings[0].slotEnd).toBe(TEST_SLOT_END);
+    const successes = [bookRes, claimRes].filter((r) => r.success);
+    const conflicts = [bookRes, claimRes].filter((r) => !r.success && r.error === "CONFLICT");
+
+    expect(successes.length).toBe(1);
+    expect(conflicts.length).toBe(1);
+
+    const persisted = await db.booking.findMany({
+      where: {
+        employeeId: TEST_EMPLOYEE_A,
+        date: TEST_DATE_2,
+        slotStart: "12:00",
+        email: TEST_EMAIL,
+        status: { in: ["confirmed", "pending"] },
+      },
+    });
+    expect(persisted.length).toBe(1);
+  });
+
+  it("overlapping (non-identical) slots for the same specialist also conflict", async () => {
+    const [resA, resB] = await Promise.all([
+      tryBook(TEST_EMPLOYEE_A, TEST_DATE_3, "14:00", "15:00", "overlap-1"),
+      tryBook(TEST_EMPLOYEE_A, TEST_DATE_3, "14:30", "15:30", "overlap-2"),
+    ]);
+
+    const successes = [resA, resB].filter((r) => r.success);
+    const conflicts = [resA, resB].filter((r) => !r.success && r.error === "CONFLICT");
+
+    expect(successes.length).toBe(1);
+    expect(conflicts.length).toBe(1);
+  });
+
+  it("two simultaneous bookings for different specialists both succeed (no over-locking)", async () => {
+    const [resA, resB] = await Promise.all([
+      tryBook(TEST_EMPLOYEE_A, TEST_DATE_4, "16:00", "17:00", "emp-a"),
+      tryBook(TEST_EMPLOYEE_B, TEST_DATE_4, "16:00", "17:00", "emp-b"),
+    ]);
+
+    expect(resA.success).toBe(true);
+    expect(resB.success).toBe(true);
   });
 });
